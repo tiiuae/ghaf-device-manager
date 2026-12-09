@@ -740,13 +740,7 @@ impl<R: CommandRunner> DeviceManager<R> {
         let (vm_name, binding) = {
             let state = self.state.lock().await;
             (
-                state.usb_vms.get(node).cloned().or_else(|| {
-                    state
-                        .persistent
-                        .crosvm_usb_ports
-                        .get(&device.sys_name)
-                        .map(|binding| binding.vm.clone())
-                }),
+                state.usb_owner(device).map(str::to_owned),
                 state
                     .persistent
                     .crosvm_usb_ports
@@ -962,21 +956,7 @@ impl<R: CommandRunner> DeviceManager<R> {
         self.config.vm(vm)?;
         let _operation = self.operation.lock().await;
         for device in scan_usb(&self.usb_root)? {
-            let attached = {
-                let state = self.state.lock().await;
-                device
-                    .device_node
-                    .as_deref()
-                    .and_then(|node| state.usb_vms.get(node))
-                    .or_else(|| {
-                        state
-                            .persistent
-                            .crosvm_usb_ports
-                            .get(&device.sys_name)
-                            .map(|binding| &binding.vm)
-                    })
-                    .is_some_and(|name| name == vm)
-            };
+            let attached = self.state.lock().await.usb_owner(&device) == Some(vm);
             if attached {
                 self.detach_one_usb(&device, false).await?;
             }

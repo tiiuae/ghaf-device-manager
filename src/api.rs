@@ -175,29 +175,22 @@ where
     let mut notifications = manager.subscribe();
     let mut enabled = false;
     loop {
-        if enabled {
-            tokio::select! {
-                line = framed.next() => {
-                    if !handle_line(&manager, &mut framed, line, &mut enabled, local_root).await {
-                        break;
-                    }
-                }
-                notification = notifications.recv() => {
-                    match notification {
-                        Ok(value) => {
-                            if framed.send(value.to_string()).await.is_err() {
-                                break;
-                            }
-                        }
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => (),
-                        Err(_) => break,
-                    }
+        tokio::select! {
+            line = framed.next() => {
+                if !handle_line(&manager, &mut framed, line, &mut enabled, local_root).await {
+                    break;
                 }
             }
-        } else {
-            let line = framed.next().await;
-            if !handle_line(&manager, &mut framed, line, &mut enabled, local_root).await {
-                break;
+            notification = notifications.recv(), if enabled => {
+                match notification {
+                    Ok(value) => {
+                        if framed.send(value.to_string()).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => (),
+                    Err(_) => break,
+                }
             }
         }
     }

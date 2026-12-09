@@ -7,6 +7,8 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
+use crate::device::UsbDevice;
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct UsbPortBinding {
     pub vm: String,
@@ -62,6 +64,20 @@ impl State {
             enabled,
             path,
         }
+    }
+
+    pub(crate) fn usb_owner(&self, device: &UsbDevice) -> Option<&str> {
+        device
+            .device_node
+            .as_ref()
+            .and_then(|node| self.usb_vms.get(node))
+            .or_else(|| {
+                self.persistent
+                    .crosvm_usb_ports
+                    .get(&device.sys_name)
+                    .map(|binding| &binding.vm)
+            })
+            .map(String::as_str)
     }
 
     #[must_use]

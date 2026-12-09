@@ -5,7 +5,7 @@ use std::{
     collections::VecDeque,
     ffi::OsStr,
     fs,
-    os::unix::fs::{MetadataExt, PermissionsExt, symlink},
+    os::unix::fs::{PermissionsExt, symlink},
     path::Path,
     sync::{Arc, Mutex},
     time::Duration,
@@ -338,10 +338,11 @@ async fn unix_wire_protocol_is_newline_delimited_json() {
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    let transport = Transport::Unix {
+        path: socket.to_string_lossy().into_owned(),
+    };
     let response: Response = request(
-        &Transport::Unix {
-            path: socket.to_string_lossy().into_owned(),
-        },
+        &transport,
         &Action::UsbList {
             disconnected: None,
             tag: None,
@@ -354,9 +355,7 @@ async fn unix_wire_protocol_is_newline_delimited_json() {
     assert_eq!(response["result"], "ok");
     assert_eq!(response["usb_devices"][0]["product_name"], "USB Receiver");
     let response: Response = request(
-        &Transport::Unix {
-            path: socket.to_string_lossy().into_owned(),
-        },
+        &transport,
         &Action::UsbRelease {
             vm: "gui-vm".into(),
         },
@@ -364,7 +363,7 @@ async fn unix_wire_protocol_is_newline_delimited_json() {
     )
     .await
     .unwrap();
-    if dir.path().metadata().unwrap().uid() == 0 {
+    if nix::unistd::Uid::effective().is_root() {
         assert!(matches!(response, Response::Ok { .. }));
     } else {
         assert!(
