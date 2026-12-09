@@ -89,6 +89,11 @@ struct UsbSelectorArgs {
 
 #[derive(Debug, Subcommand)]
 enum UsbAction {
+    /// Release a VM's USB devices and forget its saved selections (host root).
+    Release {
+        #[arg(long)]
+        vm: String,
+    },
     Attach {
         #[command(flatten)]
         selector: UsbSelectorArgs,
@@ -441,6 +446,7 @@ async fn run() -> Result<()> {
                 Duration::from_secs(10),
                 Some(OutputKind::Usb { short }),
             ),
+            UsbAction::Release { vm } => (Action::UsbRelease { vm }, Duration::from_secs(30), None),
             UsbAction::Suspend { vm } => (Action::UsbSuspend { vm }, Duration::from_secs(10), None),
             UsbAction::Resume { vm } => (Action::UsbResume { vm }, Duration::from_secs(10), None),
         },

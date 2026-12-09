@@ -27,6 +27,9 @@ pub enum Action {
     UsbSuspend {
         vm: Option<String>,
     },
+    UsbRelease {
+        vm: String,
+    },
     UsbResume {
         vm: Option<String>,
     },

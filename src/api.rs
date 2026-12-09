@@ -88,7 +88,11 @@ pub async fn serve<R: CommandRunner + 'static>(manager: Arc<DeviceManager<R>>) -
                     loop {
                         let permit = Arc::clone(&connections).acquire_owned().await?;
                         match listener.accept().await {
-                            Ok((stream, _)) => spawn_connection(&manager, stream, permit),
+                            Ok((stream, _)) => {
+                                let local_root =
+                                    stream.peer_cred().is_ok_and(|cred| cred.uid() == 0);
+                                spawn_connection(&manager, stream, permit, local_root)
+                            }
                             Err(error) => accept_failed("unix", &error).await,
                         }
                     }
@@ -105,7 +109,7 @@ pub async fn serve<R: CommandRunner + 'static>(manager: Arc<DeviceManager<R>>) -
                     loop {
                         let permit = Arc::clone(&connections).acquire_owned().await?;
                         match listener.accept().await {
-                            Ok((stream, _)) => spawn_connection(&manager, stream, permit),
+                            Ok((stream, _)) => spawn_connection(&manager, stream, permit, false),
                             Err(error) => accept_failed("tcp", &error).await,
                         }
                     }
@@ -131,7 +135,7 @@ pub async fn serve<R: CommandRunner + 'static>(manager: Arc<DeviceManager<R>>) -
                             warn!(cid = address.cid(), "rejected VSOCK client");
                             continue;
                         }
-                        spawn_connection(&manager, stream, permit);
+                        spawn_connection(&manager, stream, permit, false);
                     }
                 });
             }
@@ -146,19 +150,23 @@ pub async fn serve<R: CommandRunner + 'static>(manager: Arc<DeviceManager<R>>) -
 
 /// Serves one accepted client, holding `permit` until the connection closes so
 /// the slot is only returned once the resources really are.
-fn spawn_connection<R, S>(manager: &Arc<DeviceManager<R>>, stream: S, permit: OwnedSemaphorePermit)
-where
+fn spawn_connection<R, S>(
+    manager: &Arc<DeviceManager<R>>,
+    stream: S,
+    permit: OwnedSemaphorePermit,
+    local_root: bool,
+) where
     R: CommandRunner + 'static,
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let manager = Arc::clone(manager);
     tokio::spawn(async move {
-        connection(manager, stream).await;
+        connection(manager, stream, local_root).await;
         drop(permit);
     });
 }
 
-async fn connection<R, S>(manager: Arc<DeviceManager<R>>, stream: S)
+async fn connection<R, S>(manager: Arc<DeviceManager<R>>, stream: S, local_root: bool)
 where
     R: CommandRunner + 'static,
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -170,7 +178,7 @@ where
         if enabled {
             tokio::select! {
                 line = framed.next() => {
-                    if !handle_line(&manager, &mut framed, line, &mut enabled).await {
+                    if !handle_line(&manager, &mut framed, line, &mut enabled, local_root).await {
                         break;
                     }
                 }
@@ -188,7 +196,7 @@ where
             }
         } else {
             let line = framed.next().await;
-            if !handle_line(&manager, &mut framed, line, &mut enabled).await {
+            if !handle_line(&manager, &mut framed, line, &mut enabled, local_root).await {
                 break;
             }
         }
@@ -200,6 +208,7 @@ async fn handle_line<R, S>(
     framed: &mut Framed<S, LinesCodec>,
     line: Option<Result<String, tokio_util::codec::LinesCodecError>>,
     notifications: &mut bool,
+    local_root: bool,
 ) -> bool
 where
     R: CommandRunner,
@@ -210,6 +219,9 @@ where
     };
     let response = match line {
         Ok(line) => match serde_json::from_str::<Action>(&line) {
+            Ok(Action::UsbRelease { .. }) if !local_root => {
+                Response::failed("USB release requires host root".to_owned())
+            }
             Ok(message) => {
                 if matches!(&message, Action::EnableNotifications) {
                     *notifications = true;
@@ -253,6 +265,10 @@ async fn handle_inner<R: CommandRunner>(
         }
         Action::UsbSuspend { vm } => {
             manager.suspend_usb(vm.as_deref()).await?;
+            Ok(ResponsePayload::empty())
+        }
+        Action::UsbRelease { vm } => {
+            manager.release_usb(&vm).await?;
             Ok(ResponsePayload::empty())
         }
         Action::UsbResume { vm } => {

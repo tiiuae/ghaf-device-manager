@@ -958,6 +958,37 @@ impl<R: CommandRunner> DeviceManager<R> {
         Ok(())
     }
 
+    pub(crate) async fn release_usb(&self, vm: &str) -> Result<()> {
+        self.config.vm(vm)?;
+        let _operation = self.operation.lock().await;
+        for (device, _) in self.usb_devices()? {
+            let attached = {
+                let state = self.state.lock().await;
+                device
+                    .device_node
+                    .as_ref()
+                    .and_then(|n| state.usb_vms.get(n))
+                    .is_some_and(|name| name == vm)
+                    || state
+                        .persistent
+                        .crosvm_usb_ports
+                        .get(&device.sys_name)
+                        .is_some_and(|binding| binding.vm == vm)
+            };
+            if attached {
+                self.detach_one_usb(&device, false).await?;
+            }
+        }
+        let mut state = self.state.lock().await;
+        state.usb_vms.retain(|_, name| name != vm);
+        state
+            .persistent
+            .crosvm_usb_ports
+            .retain(|_, binding| binding.vm != vm);
+        state.persistent.selected_vms.retain(|_, name| name != vm);
+        state.save()
+    }
+
     pub(crate) async fn suspend_usb(&self, vm: Option<&str>) -> Result<()> {
         let _operation = self.operation.lock().await;
         let devices = self
