@@ -392,8 +392,10 @@ async fn releasing_usb_detaches_ports_and_forgets_only_that_vms_selections() {
         }
     }).to_string());
     let calls = Arc::new(Mutex::new(Vec::new()));
+    let mut config = config(&state, &socket, None);
+    config.usb_passthrough.clear();
     let manager = DeviceManager::with_roots(
-        config(&state, &socket, None),
+        config,
         RecordingCommands {
             outputs: Arc::new(Mutex::new(
                 ["devices 3 046d c52b", "ok"]
@@ -422,7 +424,7 @@ async fn releasing_usb_detaches_ports_and_forgets_only_that_vms_selections() {
     }
     let calls = calls.lock().unwrap();
     assert_eq!(calls.len(), 2);
-    assert_eq!(&calls[1][..3], ["usb", "detach", "3"]);
+    assert_eq!(&calls[1][1..4], ["usb", "detach", "3"]);
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(state).unwrap()).unwrap();
     assert_eq!(saved["selected_vms"], json!({ "other": "admin-vm" }));
     assert_eq!(saved["crosvm_usb_ports"].as_object().unwrap().len(), 1);

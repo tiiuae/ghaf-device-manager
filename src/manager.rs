@@ -961,19 +961,21 @@ impl<R: CommandRunner> DeviceManager<R> {
     pub(crate) async fn release_usb(&self, vm: &str) -> Result<()> {
         self.config.vm(vm)?;
         let _operation = self.operation.lock().await;
-        for (device, _) in self.usb_devices()? {
+        for device in scan_usb(&self.usb_root)? {
             let attached = {
                 let state = self.state.lock().await;
                 device
                     .device_node
-                    .as_ref()
-                    .and_then(|n| state.usb_vms.get(n))
+                    .as_deref()
+                    .and_then(|node| state.usb_vms.get(node))
+                    .or_else(|| {
+                        state
+                            .persistent
+                            .crosvm_usb_ports
+                            .get(&device.sys_name)
+                            .map(|binding| &binding.vm)
+                    })
                     .is_some_and(|name| name == vm)
-                    || state
-                        .persistent
-                        .crosvm_usb_ports
-                        .get(&device.sys_name)
-                        .is_some_and(|binding| binding.vm == vm)
             };
             if attached {
                 self.detach_one_usb(&device, false).await?;
