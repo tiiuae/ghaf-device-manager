@@ -338,10 +338,11 @@ async fn unix_wire_protocol_is_newline_delimited_json() {
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    let transport = Transport::Unix {
+        path: socket.to_string_lossy().into_owned(),
+    };
     let response: Response = request(
-        &Transport::Unix {
-            path: socket.to_string_lossy().into_owned(),
-        },
+        &transport,
         &Action::UsbList {
             disconnected: None,
             tag: None,
@@ -353,7 +354,80 @@ async fn unix_wire_protocol_is_newline_delimited_json() {
     let response = serde_json::to_value(response).unwrap();
     assert_eq!(response["result"], "ok");
     assert_eq!(response["usb_devices"][0]["product_name"], "USB Receiver");
+    let response: Response = request(
+        &transport,
+        &Action::UsbRelease {
+            vm: "gui-vm".into(),
+        },
+        Duration::from_secs(1),
+    )
+    .await
+    .unwrap();
+    if nix::unistd::Uid::effective().is_root() {
+        assert!(matches!(response, Response::Ok { .. }));
+    } else {
+        assert!(
+            matches!(response, Response::Failed { error } if error == "USB release requires host root")
+        );
+    }
     server.abort();
+}
+
+#[tokio::test]
+async fn releasing_usb_detaches_ports_and_forgets_only_that_vms_selections() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let usb = root.join("sys/usb");
+    usb_fixture(&usb);
+    let state = root.join("state.json");
+    let socket = root.join("vm.sock");
+    write(&socket, "");
+    write(&state, &json!({
+        "selected_vms": { "usb-046d:c52b:None": "gui-vm", "unplugged": "gui-vm", "other": "admin-vm" },
+        "crosvm_usb_ports": {
+            "1-2.3": { "port": 3, "vm": "gui-vm", "socket_generation": "" },
+            "absent": { "port": 4, "vm": "gui-vm", "socket_generation": "" },
+            "other": { "port": 5, "vm": "admin-vm", "socket_generation": "" }
+        }
+    }).to_string());
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let mut config = config(&state, &socket, None);
+    config.usb_passthrough.clear();
+    let manager = DeviceManager::with_roots(
+        config,
+        RecordingCommands {
+            outputs: Arc::new(Mutex::new(
+                ["devices 3 046d c52b", "ok"]
+                    .map(|output| Output {
+                        status: 0,
+                        stdout: output.into(),
+                        stderr: String::new(),
+                    })
+                    .into(),
+            )),
+            calls: Arc::clone(&calls),
+        },
+        usb,
+        root.join("sys/pci/devices"),
+    )
+    .unwrap();
+    for _ in 0..2 {
+        let response = api::handle(
+            &manager,
+            Action::UsbRelease {
+                vm: "gui-vm".into(),
+            },
+        )
+        .await;
+        assert!(matches!(response, Response::Ok { .. }), "{response:?}");
+    }
+    let calls = calls.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(&calls[1][1..4], ["usb", "detach", "3"]);
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(state).unwrap()).unwrap();
+    assert_eq!(saved["selected_vms"], json!({ "other": "admin-vm" }));
+    assert_eq!(saved["crosvm_usb_ports"].as_object().unwrap().len(), 1);
+    assert_eq!(saved["crosvm_usb_ports"]["other"]["vm"], "admin-vm");
 }
 
 #[tokio::test]

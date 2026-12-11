@@ -740,13 +740,7 @@ impl<R: CommandRunner> DeviceManager<R> {
         let (vm_name, binding) = {
             let state = self.state.lock().await;
             (
-                state.usb_vms.get(node).cloned().or_else(|| {
-                    state
-                        .persistent
-                        .crosvm_usb_ports
-                        .get(&device.sys_name)
-                        .map(|binding| binding.vm.clone())
-                }),
+                state.usb_owner(device).map(str::to_owned),
                 state
                     .persistent
                     .crosvm_usb_ports
@@ -956,6 +950,25 @@ impl<R: CommandRunner> DeviceManager<R> {
             .await
             .set_disconnected(&device.persistent_id(), permanent)?;
         Ok(())
+    }
+
+    pub(crate) async fn release_usb(&self, vm: &str) -> Result<()> {
+        self.config.vm(vm)?;
+        let _operation = self.operation.lock().await;
+        for device in scan_usb(&self.usb_root)? {
+            let attached = self.state.lock().await.usb_owner(&device) == Some(vm);
+            if attached {
+                self.detach_one_usb(&device, false).await?;
+            }
+        }
+        let mut state = self.state.lock().await;
+        state.usb_vms.retain(|_, name| name != vm);
+        state
+            .persistent
+            .crosvm_usb_ports
+            .retain(|_, binding| binding.vm != vm);
+        state.persistent.selected_vms.retain(|_, name| name != vm);
+        state.save()
     }
 
     pub(crate) async fn suspend_usb(&self, vm: Option<&str>) -> Result<()> {

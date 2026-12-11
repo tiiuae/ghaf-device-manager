@@ -116,8 +116,10 @@ explicit host policy writing `1`, restores the kernel default.
 
 ## Security Model
 
-The API is unauthenticated on every transport. Access control is therefore
-entirely a deployment concern:
+Most API actions rely on deployment access controls. The lifecycle command
+`ghaf-device usb release --vm NAME` additionally requires UID 0 on the host
+Unix socket. It detaches the VM's USB devices and clears its saved selections,
+including unplugged devices, before its name can be reused.
 
 - **Unix** — the only transport with an access check. The socket is created
   owner-only and then narrowed or widened by `unixSocketUser`,
